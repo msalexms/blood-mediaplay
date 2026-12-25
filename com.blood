@@ -1,0 +1,164 @@
+/// What is needed of COM: objects are their address, and their methods are called by their place in
+/// the table that every object starts with.
+namespace mediaplay
+
+@derive(Copy)
+@repr(C)
+struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+
+@derive(Copy)
+@repr(C)
+struct Whole { left: f32, top: f32, right: f32, bottom: f32 }
+
+@derive(Copy)
+@repr(C)
+struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+
+@derive(Copy)
+@repr(C)
+struct Methods { find: u64, add: u64, less: u64, event: u64 }
+
+pub extern service MediaSys {
+    @target(os = "windows")
+    priv fn co_initialize(none: u64, kind: u32) -> i32 = "CoInitializeEx";
+    @target(os = "windows")
+    priv fn create(class: Guid, outer: u64, context: u32, id: Guid, mut out: u64) -> i32 = "CoCreateInstance";
+    @target(os = "windows")
+    priv fn mf_startup(version: u32, how: u32) -> i32 = "MFStartup";
+    @target(os = "windows")
+    priv fn mf_attributes(mut out: u64, count: u32) -> i32 = "MFCreateAttributes";
+    @target(os = "windows")
+    priv fn string_new(@ptr text: [u16]) -> u64 = "SysAllocString";
+    @target(os = "windows")
+    priv fn string_drop(text: u64) = "SysFreeString";
+    @target(os = "windows")
+    priv fn full_path(@ptr path: [u16], len: u32, @ptr mut out: [u16], none: u64) -> u32 = "GetFullPathNameW";
+    @target(os = "windows")
+    priv fn alloc(flags: u32, len: u64) -> u64 = "GlobalAlloc";
+    @target(os = "windows")
+    priv fn free(memory: u64) -> u64 = "GlobalFree";
+    @target(os = "windows")
+    priv fn read_word(mut out: u64, from: u64, len: u64) = "RtlMoveMemory";
+    @target(os = "windows")
+    priv fn put_word(to: u64, from: Methods, len: u64) = "RtlMoveMemory";
+    @target(os = "windows")
+    @c_symbol("blood_mediaplay_find")
+    priv fn find_fn() -> std.ffi.CFn<fn(u64, Guid, mut u64) -> i32>;
+    @target(os = "windows")
+    @c_symbol("blood_mediaplay_count")
+    priv fn count_fn() -> std.ffi.CFn<fn(u64) -> u32>;
+    @target(os = "windows")
+    @c_symbol("blood_mediaplay_event")
+    priv fn event_fn() -> std.ffi.CFn<fn(u64, u32, u64, u32) -> i32>;
+    @target(os = "windows")
+    @indirect
+    priv fn call(fp: u64, this: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_find(fp: u64, this: u64, id: Guid, mut out: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_get(fp: u64, this: u64, mut out: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_get2(fp: u64, this: u64, mut a: u32, mut b: u32) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_set(fp: u64, this: u64, value: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_real(fp: u64, this: u64) -> f64;
+    @target(os = "windows")
+    @indirect
+    priv fn call_set_real(fp: u64, this: u64, value: f64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_note(fp: u64, this: u64, id: Guid, value: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_make(fp: u64, this: u64, flags: u32, from: u64, mut out: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_bitmap(fp: u64, this: u64, w: u32, h: u32, format: Guid, cache: u32, mut out: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_frame(fp: u64, this: u64, surface: u64, from: Whole, to: Rect, border: u64) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_convert(fp: u64, this: u64, source: u64, format: Guid, dither: u32, palette: u64, alpha: f64, kind: u32) -> i32;
+    @target(os = "windows")
+    @indirect
+    priv fn call_pixels(fp: u64, this: u64, rect: u64, stride: u32, len: u32, @ptr mut out: [u8]) -> i32;
+}
+
+const UNKNOWN: Guid = Guid { a: 0, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+const NOTIFY: Guid = Guid { a: 0xfee7c112, b: 0xe776, c: 0x42b5, d: [0x9b, 0xbf, 0x00, 0x48, 0x52, 0x4e, 0x2b, 0xd5] }
+const ENGINE_FACTORY_CLASS: Guid = Guid { a: 0xb44392da, b: 0x499b, c: 0x446b, d: [0xa4, 0xcb, 0x00, 0x5f, 0xea, 0xd0, 0xe6, 0xd5] }
+const ENGINE_FACTORY: Guid = Guid { a: 0x4d645ace, b: 0x26aa, c: 0x4688, d: [0x9b, 0xe1, 0xdf, 0x35, 0x16, 0x99, 0x0b, 0x93] }
+const ENGINE_CALLBACK: Guid = Guid { a: 0xc60381b8, b: 0x83a4, c: 0x41f8, d: [0xa3, 0xd0, 0xde, 0x05, 0x07, 0x68, 0x49, 0xa9] }
+const ENGINE_FORMAT: Guid = Guid { a: 0x5066893c, b: 0x8cf9, c: 0x42bc, d: [0x8b, 0x8a, 0x47, 0x22, 0x12, 0xe5, 0x27, 0x26] }
+const PICTURE_FACTORY_CLASS: Guid = Guid { a: 0xcacaf262, b: 0x9370, c: 0x4615, d: [0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a] }
+const PICTURE_FACTORY: Guid = Guid { a: 0xec5ec8a9, b: 0xc395, c: 0x4314, d: [0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70] }
+const BGRA: Guid = Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: [0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f] }
+const RGBA: Guid = Guid { a: 0xf5c7ad2d, b: 0x6a8d, c: 0x43dd, d: [0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9] }
+
+/// A failure of Windows, with its number.
+struct Failed { code: i32 }
+
+/// Windows fails with a negative number.
+fn done(code: i32) fails { Failed } { if code < 0 { fail Failed { code } } }
+
+/// Where method `n` of an object is.
+fn method(this: u64, n: u64) -> u64 needs { MediaSys } {
+    let table: u64 = 0
+    let at: u64 = 0
+    if std.os.target() is .Windows {
+        MediaSys.read_word(mut table, this, 8)
+        MediaSys.read_word(mut at, table + n * 8, 8)
+    }
+    at
+}
+
+/// Lets go of an object, and forgets it.
+fn drop(mut this: u64) needs { MediaSys } {
+    if this == 0 { return () }
+    if std.os.target() is .Windows { let _ = MediaSys.call(method(this, 2), this) }
+    this = 0
+}
+
+fn same(a: Guid, b: Guid) -> bool { a.a == b.a && a.b == b.b && a.c == b.c && a.d[0] == b.d[0] && a.d[1] == b.d[1] && a.d[2] == b.d[2] && a.d[3] == b.d[3] && a.d[4] == b.d[4] && a.d[5] == b.d[5] && a.d[6] == b.d[6] && a.d[7] == b.d[7] }
+
+/// The engine wants an object to tell what happens, and calls it from threads of its own. This one
+/// does nothing with it, because the state is asked for in `poll`: so it has nothing to protect.
+@target(os: "windows")
+@c_fn("blood_mediaplay_find", signal_safe: true)
+pub fn blood_mediaplay_find(this: u64, id: Guid, mut out: u64) -> i32 {
+    if same(id, UNKNOWN) || same(id, NOTIFY) {
+        out = this
+        return 0
+    }
+    out = 0
+    -2147467262
+}
+
+/// It is never let go of, so there is nothing to count.
+@target(os: "windows")
+@c_fn("blood_mediaplay_count", signal_safe: true)
+pub fn blood_mediaplay_count(this: u64) -> u32 { 1 }
+
+@target(os: "windows")
+@c_fn("blood_mediaplay_event", signal_safe: true)
+pub fn blood_mediaplay_event(this: u64, event: u32, a: u64, b: u32) -> i32 { 0 }
+
+/// That object, with its table after it.
+fn listener() -> u64 needs { MediaSys } {
+    let at: u64 = 0
+    if std.os.target() is .Windows {
+        at = MediaSys.alloc(0x40, 64)
+        if at != 0 {
+            MediaSys.put_word(at + 16, Methods { find: MediaSys.find_fn().raw(), add: MediaSys.count_fn().raw(), less: MediaSys.count_fn().raw(), event: MediaSys.event_fn().raw() }, 32)
+            MediaSys.put_word(at, Methods { find: at + 16, add: 0, less: 0, event: 0 }, 8)
+        }
+    }
+    at
+}

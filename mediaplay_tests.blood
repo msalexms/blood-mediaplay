@@ -1,0 +1,99 @@
+namespace mediaplay
+
+extern service TestSys {
+    @target(os = "windows")
+    fn sleep(ms: u32) = "Sleep";
+}
+
+/// Asks until `want` is true, ten seconds at most.
+fn wait(mut p: Player, want: |Player| -> bool) -> bool needs { MediaSys, TestSys } {
+    for _ in 0..1000 {
+        let _ = p.poll()
+        if want(p) { return true }
+        if std.os.target() is .Windows { TestSys.sleep(10) }
+    }
+    false
+}
+
+fn color(f: Frame, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let at = (y * f.w + x) * 4
+    (f.pixels[at], f.pixels[at + 1], f.pixels[at + 2], f.pixels[at + 3])
+}
+
+test "a video is played, and moved through" {
+    provide { std.Unsafe } {
+        provide { MediaSys, TestSys } {
+            let p = open("fixtures/two.mp4")
+            if !(std.os.target() is .Windows) {
+                assert p.problem == .Some(.NoEngine) && !p.poll() && !p.is_moving()
+                return ()
+            }
+            p.set_volume(0.0)
+            assert wait(mut p, |it: Player| -> bool { it.last.is_some() || it.problem.is_some() })
+            assert p.problem.is_none() && p.loaded && p.has_video && p.has_audio && p.paused
+            assert p.w == 160 && p.h == 120 && p.length > 1.9 && p.length < 2.2
+            let .Some(one) = p.take() else { assert false }
+            assert one.w == 160 && one.h == 120 && one.pixels.len() == 76800 && p.take().is_none()
+            let (r, g, b, a) = color(one, 40, 60)
+            assert r > 230 && g < 25 && b < 25 && a == 255
+            let (r, g, b, a) = color(one, 120, 60)
+            assert r < 25 && g < 25 && b > 230 && a == 255
+            // Smaller, as the screen is.
+            p.fit(80)
+            assert wait(mut p, |it: Player| -> bool { it.last.is_some() })
+            assert p.take() is .Some(small) && small.w == 80 && small.h == 60
+            p.play()
+            assert wait(mut p, |it: Player| -> bool { it.at > 0.3 }) && !p.paused && p.is_moving()
+            p.pause()
+            assert wait(mut p, |it: Player| -> bool { it.paused }) && p.at < 1.9
+            p.seek(100.0)
+            assert p.at == p.length
+            p.seek(1.0)
+            p.play()
+            assert wait(mut p, |it: Player| -> bool { it.ended }) && p.paused
+            p.play()
+            assert wait(mut p, |it: Player| -> bool { !it.ended && it.at > 0.1 && it.at < 1.5 })
+            p.close()
+            assert !p.poll()
+        }
+    }
+}
+
+test "a sound has no video, and starts again when it is told to" {
+    provide { std.Unsafe } {
+        provide { MediaSys, TestSys } {
+            if !(std.os.target() is .Windows) { return () }
+            let p = open("fixtures/tone.wav")
+            p.set_muted(true)
+            p.set_looping(true)
+            assert wait(mut p, |it: Player| -> bool { it.loaded || it.problem.is_some() })
+            assert p.problem.is_none() && p.has_audio && !p.has_video && p.length > 0.95 && p.length < 1.05
+            p.seek(0.7)
+            p.play()
+            assert wait(mut p, |it: Player| -> bool { it.at > 0.8 })
+            assert wait(mut p, |it: Player| -> bool { it.at < 0.5 }) && !p.ended && p.take().is_none()
+            p.close()
+        }
+    }
+}
+
+test "what can't be played says why" {
+    provide { std.Unsafe } {
+        provide { MediaSys, TestSys } {
+            if !(std.os.target() is .Windows) { return () }
+            let none = open("C:\\there is no such file.mp4")
+            assert wait(mut none, |it: Player| -> bool { it.problem.is_some() })
+            assert none.problem == .Some(.Unreadable)
+            none.close()
+            let text = open("README.md")
+            assert wait(mut text, |it: Player| -> bool { it.problem.is_some() })
+            assert text.problem == .Some(.Unsupported)
+            text.close()
+        }
+    }
+}
+
+test "sizes and paths" {
+    assert fit(3840, 2160, 1920) == (1920, 1080) && fit(1080, 1920, 960) == (540, 960) && fit(100, 50, 1920) == (100, 50) && fit(5000, 1, 10) == (10, 1)
+    assert plain("\\\\?\\C:\\a.mp4") == "C:\\a.mp4" && plain("\\\\?\\UNC\\pc\\a.mp4") == "\\\\pc\\a.mp4" && plain("C:\\a.mp4") == "C:\\a.mp4"
+}

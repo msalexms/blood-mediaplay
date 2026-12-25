@@ -1,0 +1,17 @@
+/// Plays audio and video in Blood, with the codecs that Windows has.
+Package {
+    name: "mediaplay"
+    version: "0.1.0"
+    src: "."
+    ffi: Ffi {
+        symbols: [
+            "CoInitializeEx", "CoCreateInstance", "MFStartup", "MFCreateAttributes", "SysAllocString", "SysFreeString",
+            "GetFullPathNameW", "GlobalAlloc", "GlobalFree", "RtlMoveMemory",
+            "blood_mediaplay_find", "blood_mediaplay_count", "blood_mediaplay_event",
+            "@indirect",
+            // For the tests.
+            "Sleep",
+        ]
+        windows: Link { libs: ["ole32", "oleaut32", "mfplat", "kernel32"] }
+    }
+}

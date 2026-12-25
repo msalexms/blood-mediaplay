@@ -1,0 +1,324 @@
+/// Plays files of audio and video with the media engine of Windows. The sound goes to the speakers by
+/// itself; the pictures of a video are given as RGBA, to be drawn by the program.
+namespace mediaplay
+
+@derive(Copy, Eq, Show)
+pub enum Problem {
+    /// This system has no engine: it is not Windows, or it is an edition without Media Foundation.
+    NoEngine
+    /// The file can't be read.
+    Unreadable
+    /// It is of a kind, or has a codec, that this Windows doesn't know.
+    Unsupported
+    /// It is damaged.
+    Damaged
+    /// It is protected against copying.
+    Protected
+    /// Another failure of Windows, with its number.
+    System { code: i32 }
+}
+
+/// A picture of the video. `pixels` has four bytes for each point, by rows: red, green, blue and 255.
+pub struct Frame {
+    pub w: u64
+    pub h: u64
+    pub pixels: Vec<u8>
+}
+
+/// What can be shown of a file that is played. All of it is as in the last `poll`.
+pub struct Player {
+    /// The length and the kind are known.
+    pub loaded: bool = false
+    /// In seconds. The length is 0 while it isn't known, and in what has no end.
+    pub at: f64 = 0.0
+    pub length: f64 = 0.0
+    pub paused: bool = true
+    pub ended: bool = false
+    pub has_video: bool = false
+    pub has_audio: bool = false
+    /// The size of the video by itself.
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub volume: f64 = 1.0
+    pub muted: bool = false
+    pub looping: bool = false
+    pub problem: Option<Problem> = .None
+    engine: u64 = 0
+    listener: u64 = 0
+    pictures: u64 = 0
+    /// Where the frames are written, and how large it is.
+    bitmap: u64 = 0
+    bitmap_w: u64 = 0
+    bitmap_h: u64 = 0
+    /// The largest side that is wanted.
+    side: u64 = 1920
+    /// A frame is missing: the first one, or the one of a new place.
+    owed: bool = true
+    seen: bool = false
+    last: Option<Frame> = .None
+}
+
+// The methods of `IMFMediaEngine`.
+const GET_ERROR: u64 = 3
+const SET_SOURCE: u64 = 6
+const SET_PRELOAD: u64 = 10
+const READY_STATE: u64 = 14
+const IS_SEEKING: u64 = 15
+const GET_TIME: u64 = 16
+const SET_TIME: u64 = 17
+const GET_LENGTH: u64 = 19
+const IS_PAUSED: u64 = 20
+const IS_ENDED: u64 = 27
+const SET_LOOP: u64 = 31
+const PLAY: u64 = 32
+const PAUSE: u64 = 33
+const SET_MUTED: u64 = 35
+const SET_VOLUME: u64 = 37
+const HAS_VIDEO: u64 = 38
+const HAS_AUDIO: u64 = 39
+const VIDEO_SIZE: u64 = 40
+const SHUTDOWN: u64 = 42
+const TRANSFER: u64 = 43
+const TICK: u64 = 44
+
+fn problem(code: i32) -> Problem {
+    match code {
+        // The class is not registered, or its library isn't there.
+        -2147221164 | -2147024770 => .NoEngine
+        // Not found: the file, or its folder.
+        -2147024894 | -2147024893 | -2147024891 => .Unreadable
+        // The kind of stream is not supported, and there is no decoder.
+        -1072875836 | -1072875846 | -1072875837 => .Unsupported
+        _ => .System { code }
+    }
+}
+
+/// Opens a file, that stays in pause. It never fails here: `problem` tells it, now or after.
+pub fn open(path: str) -> Player needs { MediaSys } {
+    let p = Player {}
+    if !(std.os.target() is .Windows) {
+        p.problem = .Some(.NoEngine)
+        return p
+    }
+    begin(mut p, path) catch { e => p.problem = .Some(problem(e.code)) }
+    p
+}
+
+/// Without the prefix of the long paths, that the engine takes for a web address.
+fn plain(path: str) -> str {
+    if path.starts_with("\\\\?\\UNC\\") { return "\\\\${path[8..path.len()]}" }
+    if path.starts_with("\\\\?\\") { return path[4..path.len()].clone() }
+    path.clone()
+}
+
+/// From the root, because the engine doesn't look in the current folder.
+fn whole(move path: Vec<u16>) -> Vec<u16> needs { MediaSys } {
+    let out: Vec<u16> = Vec.filled(32768, 0u16)
+    let len: u32 = 0
+    if std.os.target() is .Windows { len = MediaSys.full_path(path.view_of(), 32768, mut out.slice_mut(0, 32768), 0) }
+    if len == 0 || len >= 32768 { return path }
+    out.truncate(len.to_u64() + 1)
+    out
+}
+
+fn begin(mut p: Player, path: str) needs { MediaSys } fails { Failed } {
+    if std.os.target() is .Windows {
+        // It fails when the thread was already prepared in another way, that is also good.
+        let _ = MediaSys.co_initialize(0, 0)
+        done(MediaSys.mf_startup(0x20070, 0))?
+        let notes: u64 = 0
+        done(MediaSys.mf_attributes(mut notes, 2))?
+        defer drop(mut notes)
+        p.listener = listener()
+        if p.listener == 0 { fail Failed { code: -2147024882 } }
+        done(MediaSys.call_note(method(notes, 27), notes, ENGINE_CALLBACK, p.listener))?
+        // DXGI_FORMAT_B8G8R8A8_UNORM
+        done(MediaSys.call_note(method(notes, 21), notes, ENGINE_FORMAT, 87))?
+        let factory: u64 = 0
+        done(MediaSys.create(ENGINE_FACTORY_CLASS, 0, 1, ENGINE_FACTORY, mut factory))?
+        defer drop(mut factory)
+        done(MediaSys.call_make(method(factory, 3), factory, 0, notes, mut p.engine))?
+        let _ = MediaSys.call_set(method(p.engine, SET_PRELOAD), p.engine, 3)
+        let units = whole(std.sys.utf8_to_utf16_nul(plain(path)))
+        let source = MediaSys.string_new(units.view_of())
+        let code = MediaSys.call_set(method(p.engine, SET_SOURCE), p.engine, source)
+        MediaSys.string_drop(source)
+        done(code)?
+    }
+}
+
+fn Player.ask(p: Player, n: u64) -> bool needs { MediaSys } {
+    let out = false
+    if std.os.target() is .Windows { out = MediaSys.call(method(p.engine, n), p.engine) != 0 }
+    out
+}
+
+fn Player.seconds(p: Player, n: u64) -> f64 needs { MediaSys } {
+    let out: f64 = 0.0
+    if std.os.target() is .Windows { out = MediaSys.call_real(method(p.engine, n), p.engine) }
+    // It isn't a number until it is known, and it has no end in a broadcast.
+    if out >= 0.0 && out < 1.0e9 { out } else { 0.0 }
+}
+
+fn Player.tell(p: Player, n: u64, value: u64) needs { MediaSys } {
+    if std.os.target() is .Windows { if p.engine != 0 { let _ = MediaSys.call_set(method(p.engine, n), p.engine, value) } }
+}
+
+/// Reads how it goes. True when there is something new to show: another state, or a `frame`.
+pub fn Player.poll(mut p: Player) -> bool needs { MediaSys } {
+    if p.engine == 0 || p.problem is .Some(_) { return false }
+    if p.failed() is .Some(why) {
+        p.problem = .Some(why)
+        p.paused = true
+        return true
+    }
+    if !(std.os.target() is .Windows) { return false }
+    // Only its lowest 16 bits are written.
+    let ready = (MediaSys.call(method(p.engine, READY_STATE), p.engine) & 0xffff)
+    if ready < 1 { return false }
+    let ended = p.ask(IS_ENDED)
+    let paused = ended || p.ask(IS_PAUSED)
+    let at = p.seconds(GET_TIME)
+    let length = p.seconds(GET_LENGTH)
+    let other = !p.loaded || ended != p.ended || paused != p.paused || length != p.length || at.to_i64() != p.at.to_i64()
+    p.loaded = true
+    p.ended = ended
+    p.paused = paused
+    p.at = at
+    if length > 0.0 { p.length = length }
+    p.has_audio = p.ask(HAS_AUDIO)
+    p.has_video = p.ask(HAS_VIDEO)
+    if !p.has_video { return other }
+    let w: u32 = 0
+    let h: u32 = 0
+    if MediaSys.call_get2(method(p.engine, VIDEO_SIZE), p.engine, mut w, mut h) < 0 || w == 0 || h == 0 { return other }
+    p.w = w.to_u64()
+    p.h = h.to_u64()
+    let when: u64 = 0
+    // 0 is "there is a new one", and 1 is "it is the same".
+    let fresh = MediaSys.call_get(method(p.engine, TICK), p.engine, mut when) == 0
+    // Before the first one there is only black, and while it goes to a place, the frame of the other.
+    if fresh { p.seen = true } else if !p.owed || !p.seen || p.ask(IS_SEEKING) { return other }
+    let good = true
+    p.picture() catch { _ => good = false }
+    p.owed = !good
+    good || other
+}
+
+fn Player.failed(p: Player) -> Option<Problem> needs { MediaSys } {
+    let kind: i32 = 0
+    let more: i32 = 0
+    if std.os.target() is .Windows {
+        let e: u64 = 0
+        if MediaSys.call_get(method(p.engine, GET_ERROR), p.engine, mut e) < 0 || e == 0 { return .None }
+        kind = MediaSys.call(method(e, 3), e) & 0xffff
+        more = MediaSys.call(method(e, 4), e)
+        drop(mut e)
+    }
+    match kind {
+        0 => .None
+        2 => .Some(.Unreadable)
+        3 => .Some(.Damaged)
+        // "The source is not supported" is also what it says of a file that isn't there.
+        4 => .Some(match problem(more) { .Unreadable => .Unreadable, _ => .Unsupported })
+        5 => .Some(.Protected)
+        _ => .Some(problem(more))
+    }
+}
+
+/// How large the frames are for a video of `w` by `h`.
+fn fit(w: u64, h: u64, side: u64) -> (u64, u64) {
+    let long = std.num.max(w, h)
+    if long <= side || side == 0 { return (w, h) }
+    (std.num.max(1, (w * side + long / 2) / long), std.num.max(1, (h * side + long / 2) / long))
+}
+
+fn Player.picture(mut p: Player) needs { MediaSys } fails { Failed } {
+    if std.os.target() is .Windows {
+        let (w, h) = fit(p.w, p.h, p.side)
+        if p.pictures == 0 { done(MediaSys.create(PICTURE_FACTORY_CLASS, 0, 1, PICTURE_FACTORY, mut p.pictures))? }
+        if p.bitmap == 0 || w != p.bitmap_w || h != p.bitmap_h {
+            drop(mut p.bitmap)
+            done(MediaSys.call_bitmap(method(p.pictures, 17), p.pictures, w.to_u32(), h.to_u32(), BGRA, 2, mut p.bitmap))?
+            p.bitmap_w = w
+            p.bitmap_h = h
+        }
+        done(MediaSys.call_frame(method(p.engine, TRANSFER), p.engine, p.bitmap, Whole { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 }, Rect { left: 0, top: 0, right: w.to_i32(), bottom: h.to_i32() }, 0))?
+        let other: u64 = 0
+        done(MediaSys.call_get(method(p.pictures, 10), p.pictures, mut other))?
+        defer drop(mut other)
+        done(MediaSys.call_convert(method(other, 8), other, p.bitmap, RGBA, 0, 0, 0.0, 0))?
+        let len = w * h * 4
+        // The memory of the one before, if nobody took it.
+        let pixels: Vec<u8> = match std.mem.replace(mut p.last, Option.None) { .Some(old) => old.pixels, .None => Vec.new() }
+        if pixels.len() != len { pixels = Vec.filled(len, 0u8) }
+        done(MediaSys.call_pixels(method(other, 7), other, 0, (w * 4).to_u32(), len.to_u32(), mut pixels.slice_mut(0, len)))?
+        p.last = .Some(Frame { w, h, pixels: move pixels })
+    }
+}
+
+/// The last frame, once.
+pub fn Player.take(mut p: Player) -> Option<Frame> { std.mem.replace(mut p.last, Option.None) }
+
+/// Asks for frames whose largest side is not over `side`, which is 1920 at first. Those of the size of
+/// the screen are the ones that cost the least.
+pub fn Player.fit(mut p: Player, side: u64) {
+    if side == p.side || side == 0 { return () }
+    p.side = side
+    p.owed = true
+}
+
+/// Whether to `poll` in each frame of the screen: there is video going on, or it isn't open yet.
+pub fn Player.is_moving(p: Player) -> bool { p.engine != 0 && p.problem.is_none() && (!p.loaded || p.has_video && (!p.paused || p.owed)) }
+
+/// Goes on, or from the start if it had ended.
+pub fn Player.play(mut p: Player) needs { MediaSys } {
+    if p.engine == 0 { return () }
+    if p.ended { p.seek(0.0) }
+    if std.os.target() is .Windows { let _ = MediaSys.call(method(p.engine, PLAY), p.engine) }
+    p.paused = false
+    p.ended = false
+}
+
+pub fn Player.pause(mut p: Player) needs { MediaSys } {
+    if p.engine == 0 { return () }
+    if std.os.target() is .Windows { let _ = MediaSys.call(method(p.engine, PAUSE), p.engine) }
+    p.paused = true
+}
+
+/// Goes to a second, inside of what there is.
+pub fn Player.seek(mut p: Player, to: f64) needs { MediaSys } {
+    if p.engine == 0 { return () }
+    let place = std.f64.max(0.0, if p.length > 0.0 { std.f64.min(to, p.length) } else { to })
+    if std.os.target() is .Windows { let _ = MediaSys.call_set_real(method(p.engine, SET_TIME), p.engine, place) }
+    p.at = place
+    p.owed = p.has_video
+}
+
+/// From 0 to 1.
+pub fn Player.set_volume(mut p: Player, to: f64) needs { MediaSys } {
+    p.volume = std.f64.max(0.0, std.f64.min(1.0, to))
+    if p.engine == 0 { return () }
+    if std.os.target() is .Windows { let _ = MediaSys.call_set_real(method(p.engine, SET_VOLUME), p.engine, p.volume) }
+}
+
+pub fn Player.set_muted(mut p: Player, on: bool) needs { MediaSys } {
+    p.muted = on
+    p.tell(SET_MUTED, if on { 1 } else { 0 })
+}
+
+/// Starts again when it ends.
+pub fn Player.set_looping(mut p: Player, on: bool) needs { MediaSys } {
+    p.looping = on
+    p.tell(SET_LOOP, if on { 1 } else { 0 })
+}
+
+/// Stops and lets go of the file. The player is not to be used again.
+pub fn Player.close(mut p: Player) needs { MediaSys } {
+    if std.os.target() is .Windows { if p.engine != 0 { let _ = MediaSys.call(method(p.engine, SHUTDOWN), p.engine) } }
+    drop(mut p.engine)
+    drop(mut p.bitmap)
+    drop(mut p.pictures)
+    p.last = .None
+    p.paused = true
+}
