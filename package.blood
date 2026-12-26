@@ -1,7 +1,7 @@
 /// Plays audio and video in Blood, with the codecs that Windows has.
 Package {
     name: "mediaplay"
-    version: "0.1.0"
+    version: "0.1.1"
     src: "."
     ffi: Ffi {
         symbols: [
