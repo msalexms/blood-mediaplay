@@ -3,6 +3,7 @@
 # blood-mediaplay
 
 [![CI](https://github.com/msalexms/blood-mediaplay/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-mediaplay/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-mediaplay?color=d3202f)](https://github.com/msalexms/blood-mediaplay/releases) ![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-d3202f) ![Platforms](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
+[![BloodPkg](https://bloodpkg.org/badge/msalexms/blood-mediaplay.svg)](https://bloodpkg.org/pkg/msalexms/blood-mediaplay/)
 
 **Plays audio and video files in Blood programs, with the codecs that Windows already has.**
 
